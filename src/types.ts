@@ -35,3 +35,14 @@ export interface ClientConfig {
 }
 
 export type LoadState = "idle" | "loading" | "error";
+
+export interface ToolDef {
+  name: string;
+  description?: string;
+  tokenEstimate: number;
+}
+
+export interface ProbeResult {
+  tools: ToolDef[];
+  totalTokens: number;
+}

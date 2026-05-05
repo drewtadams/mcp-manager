@@ -1,6 +1,7 @@
 mod commands;
 mod config;
 mod error;
+mod mcp_probe;
 mod process;
 
 pub fn run() {
@@ -16,6 +17,8 @@ pub fn run() {
             commands::list_clients,
             commands::add_client,
             commands::remove_client,
+            commands::probe_server_tools,
+            commands::copy_server,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -2,16 +2,26 @@ import { useState } from "react";
 import { useAppStore } from "../store";
 import type { Client, McpProcess, McpServerConfig } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { formatUptime, formatMemory } from "../lib/format";
+import { formatUptime, formatMemory, formatTokens } from "../lib/format";
+
+interface CopyTarget {
+  clientId: string;
+  label: string;
+}
 
 interface Props {
   server: McpServerConfig;
   client: Client;
   runningProcess?: McpProcess;
+  copyTargets?: CopyTarget[];
+  onCopy?: (targetClientId: string) => void;
 }
 
-export function ServerRow({ server, client, runningProcess }: Props) {
-  const { toggleServer, killProcess, restartProcess } = useAppStore();
+export function ServerRow({ server, client, runningProcess, copyTargets, onCopy }: Props) {
+  const { toggleServer, killProcess, restartProcess, probeServer, tokenCosts, probingServers } = useAppStore();
+  const probeKey = `${client.id}:${server.name}`;
+  const tokenCost = tokenCosts[probeKey];
+  const isProbing = probingServers[probeKey] ?? false;
   const [toggling, setToggling] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [restartConfirming, setRestartConfirming] = useState(false);
@@ -73,7 +83,7 @@ export function ServerRow({ server, client, runningProcess }: Props) {
       )}
       <div className="flex items-center px-4 py-3 border-b border-zinc-800 last:border-0 hover:bg-zinc-900/30">
         <div className="flex-1 min-w-0 mr-4">
-          <div className="flex items-center gap-2 mb-0.5">
+          <div className="flex items-center gap-2 mb-0.5 flex-wrap">
             <span className="font-medium text-sm">{server.name}</span>
             {runningProcess ? (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-emerald-900/50 text-emerald-400 border border-emerald-800/50">
@@ -84,6 +94,11 @@ export function ServerRow({ server, client, runningProcess }: Props) {
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-zinc-800 text-zinc-500 border border-zinc-700">
                 <span className="w-1.5 h-1.5 rounded-full bg-zinc-600 inline-block" />
                 stopped
+              </span>
+            )}
+            {tokenCost && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-violet-900/40 text-violet-400 border border-violet-800/50" title={tokenCost.tools.map(t => t.name).join(", ")}>
+                {tokenCost.tools.length} tools · ~{formatTokens(tokenCost.totalTokens)} tok
               </span>
             )}
           </div>
@@ -108,6 +123,26 @@ export function ServerRow({ server, client, runningProcess }: Props) {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {copyTargets && copyTargets.length > 0 && onCopy && (
+            <select
+              value=""
+              onChange={(e) => { if (e.target.value) onCopy(e.target.value); }}
+              className="px-2 py-1 text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-400 rounded cursor-pointer border border-zinc-700 transition-colors"
+            >
+              <option value="" disabled>Copy to…</option>
+              {copyTargets.map((t) => (
+                <option key={t.clientId} value={t.clientId}>{t.label}</option>
+              ))}
+            </select>
+          )}
+          <button
+            onClick={() => probeServer(client.id, server.name)}
+            disabled={isProbing}
+            className="px-2 py-1 text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-zinc-200 rounded transition-colors disabled:opacity-50"
+            title="Probe tool schema and estimate token cost"
+          >
+            {isProbing ? "…" : "~tok"}
+          </button>
           {runningProcess && (
             <button
               onClick={() => setRestartConfirming(true)}

@@ -1,5 +1,6 @@
 use crate::config::{self, Client, ClientConfig, SchemaKind};
 use crate::error::AppError;
+use crate::mcp_probe;
 use crate::process::{self, McpProcess};
 
 #[tauri::command]
@@ -61,6 +62,34 @@ pub fn add_client(label: String, config_path: String, schema: SchemaKind) -> Res
 #[tauri::command]
 pub fn remove_client(client_id: String) -> Result<(), AppError> {
     config::remove_custom_client(&client_id)
+}
+
+#[tauri::command]
+pub fn probe_server_tools(
+    client_id: String,
+    server_name: String,
+) -> Result<mcp_probe::ProbeResult, AppError> {
+    let client = config::all_clients()
+        .into_iter()
+        .find(|c| c.id == client_id)
+        .ok_or_else(|| AppError::ConfigNotFound(client_id.clone()))?;
+    let client_config = config::read_client_config(&client)?;
+    let server = client_config
+        .servers
+        .into_iter()
+        .find(|s| s.name == server_name)
+        .ok_or_else(|| AppError::ConfigNotFound(format!("server: {}", server_name)))?;
+    mcp_probe::probe_server(&server.command, &server.args, &server.env)
+        .map_err(AppError::Process)
+}
+
+#[tauri::command]
+pub fn copy_server(
+    source_client_id: String,
+    server_name: String,
+    target_client_id: String,
+) -> Result<(), AppError> {
+    config::copy_server(&source_client_id, &server_name, &target_client_id)
 }
 
 #[tauri::command]

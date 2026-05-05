@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ClientConfig, LoadState, McpProcess, SchemaKind } from "../types";
+import type { ClientConfig, LoadState, McpProcess, ProbeResult, SchemaKind } from "../types";
 import { Commands } from "../lib/commands";
 
 interface AppState {
@@ -22,6 +22,10 @@ interface AppState {
   toggleServer: (clientId: string, serverName: string, enabled: boolean) => Promise<void>;
   addClient: (label: string, configPath: string, schema: SchemaKind) => Promise<void>;
   removeClient: (clientId: string) => Promise<void>;
+  tokenCosts: Record<string, ProbeResult>;
+  probingServers: Record<string, boolean>;
+  probeServer: (clientId: string, serverName: string) => Promise<void>;
+  copyServer: (sourceClientId: string, serverName: string, targetClientId: string) => Promise<void>;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -35,6 +39,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   configError: null,
   activeClient: "",
   lastConfigRefresh: null,
+  tokenCosts: {},
+  probingServers: {},
 
   async refreshProcesses() {
     set({ processLoadState: "loading", processError: null });
@@ -90,6 +96,22 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async addClient(label, configPath, schema) {
     await Commands.addClient(label, configPath, schema);
+    await get().refreshConfigs();
+  },
+
+  async probeServer(clientId, serverName) {
+    const key = `${clientId}:${serverName}`;
+    set((s) => ({ probingServers: { ...s.probingServers, [key]: true } }));
+    try {
+      const result = await Commands.probeServerTools(clientId, serverName);
+      set((s) => ({ tokenCosts: { ...s.tokenCosts, [key]: result } }));
+    } finally {
+      set((s) => ({ probingServers: { ...s.probingServers, [key]: false } }));
+    }
+  },
+
+  async copyServer(sourceClientId, serverName, targetClientId) {
+    await Commands.copyServer(sourceClientId, serverName, targetClientId);
     await get().refreshConfigs();
   },
 

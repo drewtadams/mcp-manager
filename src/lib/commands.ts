@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Client, ClientConfig, McpProcess, SchemaKind } from "../types";
+import type { Client, ClientConfig, McpProcess, ProbeResult, SchemaKind } from "../types";
 
 export const Commands = {
   listProcesses(): Promise<McpProcess[]> {
@@ -31,5 +31,11 @@ export const Commands = {
   },
   removeClient(clientId: string): Promise<void> {
     return invoke<void>("remove_client", { clientId });
+  },
+  probeServerTools(clientId: string, serverName: string): Promise<ProbeResult> {
+    return invoke<ProbeResult>("probe_server_tools", { clientId, serverName });
+  },
+  copyServer(sourceClientId: string, serverName: string, targetClientId: string): Promise<void> {
+    return invoke<void>("copy_server", { sourceClientId, serverName, targetClientId });
   },
 };

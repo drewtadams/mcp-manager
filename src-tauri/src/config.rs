@@ -269,6 +269,67 @@ fn parse_servers_zed(json: &Value) -> Vec<McpServerConfig> {
     }).collect()
 }
 
+pub fn copy_server(
+    source_client_id: &str,
+    server_name: &str,
+    target_client_id: &str,
+) -> Result<()> {
+    // 1. Load source server config.
+    let source_client = all_clients()
+        .into_iter()
+        .find(|c| c.id == source_client_id)
+        .ok_or_else(|| AppError::ConfigNotFound(format!("client: {}", source_client_id)))?;
+    let source_config = read_client_config(&source_client)?;
+    let server = source_config
+        .servers
+        .into_iter()
+        .find(|s| s.name == server_name)
+        .ok_or_else(|| AppError::ConfigNotFound(format!("server: {}", server_name)))?;
+
+    // 2. Load target client; reject read-only schemas.
+    let target_client = all_clients()
+        .into_iter()
+        .find(|c| c.id == target_client_id)
+        .ok_or_else(|| AppError::ConfigNotFound(format!("client: {}", target_client_id)))?;
+    if target_client.schema == SchemaKind::ContextServers {
+        return Err(AppError::ReadOnly(target_client.label.clone()));
+    }
+
+    let target_path = PathBuf::from(&target_client.config_path);
+
+    // 3. Read existing target config (or start fresh).
+    let mut json: Value = if target_path.exists() {
+        let content = std::fs::read_to_string(&target_path)?;
+        json5::from_str(&content)
+            .map_err(|e| AppError::Json(format!("Parse error in {}: {}", target_client.config_path, e)))?
+    } else {
+        serde_json::json!({})
+    };
+
+    // 4. Build the server JSON object.
+    let mut server_obj = serde_json::json!({
+        "command": server.command,
+        "args": server.args,
+        "env": server.env,
+    });
+    if !server.enabled {
+        server_obj["disabled"] = Value::Bool(true);
+    }
+
+    // 5. Insert into json["mcpServers"][server_name], creating the key if absent.
+    if json.get("mcpServers").is_none() {
+        json["mcpServers"] = serde_json::json!({});
+    }
+    json["mcpServers"][server_name] = server_obj;
+
+    // 6. Write back.
+    if let Some(parent) = target_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&target_path, serde_json::to_string_pretty(&json)?)?;
+    Ok(())
+}
+
 pub fn set_server_enabled(client_id: &str, server_name: &str, enabled: bool) -> Result<()> {
     let client = all_clients()
         .into_iter()
