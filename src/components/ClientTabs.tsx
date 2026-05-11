@@ -19,6 +19,16 @@ export function ClientTabs({ configs, activeClient, onSelect, onAddClient }: Pro
 
   return (
     <div className="flex border-b border-zinc-800 mb-4 items-end flex-wrap">
+      <button
+        onClick={() => onSelect("all")}
+        className={`px-4 py-2 text-sm border-b-2 transition-colors whitespace-nowrap ${
+          activeClient === "all"
+            ? "border-blue-500 text-blue-400"
+            : "border-transparent text-zinc-400 hover:text-zinc-200"
+        }`}
+      >
+        All
+      </button>
       {configs.map(({ client, exists }) => {
         const active = activeClient === client.id;
         return (

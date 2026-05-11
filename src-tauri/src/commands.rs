@@ -79,6 +79,11 @@ pub fn probe_server_tools(
         .into_iter()
         .find(|s| s.name == server_name)
         .ok_or_else(|| AppError::ConfigNotFound(format!("server: {}", server_name)))?;
+    if server.command.is_empty() {
+        return Err(AppError::Process(
+            "Server uses URL-based transport; stdio probing is not supported".into(),
+        ));
+    }
     mcp_probe::probe_server(&server.command, &server.args, &server.env)
         .map_err(AppError::Process)
 }
@@ -101,10 +106,15 @@ pub fn restart_process(
 ) -> Result<(), AppError> {
     process::kill_by_pid(pid);
     std::thread::sleep(std::time::Duration::from_millis(200));
-    std::process::Command::new(&command)
-        .args(&args)
-        .envs(&env)
-        .spawn()
-        .map_err(|e| AppError::Process(format!("Failed to restart {}: {}", command, e)))?;
+    #[cfg(target_os = "windows")]
+    let spawn_result = match std::process::Command::new(&command).args(&args).envs(&env).spawn() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::process::Command::new("cmd").arg("/c").arg(&command).args(&args).envs(&env).spawn()
+        }
+        other => other,
+    };
+    #[cfg(not(target_os = "windows"))]
+    let spawn_result = std::process::Command::new(&command).args(&args).envs(&env).spawn();
+    spawn_result.map_err(|e| AppError::Process(format!("Failed to restart {}: {}", command, e)))?;
     Ok(())
 }

@@ -3,6 +3,7 @@ import { useAppStore } from "../store";
 import type { Client, McpProcess, McpServerConfig } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { formatUptime, formatMemory, formatTokens } from "../lib/format";
+import { formatError } from "../lib/error";
 
 interface CopyTarget {
   clientId: string;
@@ -18,10 +19,11 @@ interface Props {
 }
 
 export function ServerRow({ server, client, runningProcess, copyTargets, onCopy }: Props) {
-  const { toggleServer, killProcess, restartProcess, probeServer, tokenCosts, probingServers } = useAppStore();
+  const { toggleServer, killProcess, restartProcess, tokenCosts, probingServers } = useAppStore();
   const probeKey = `${client.id}:${server.name}`;
   const tokenCost = tokenCosts[probeKey];
   const isProbing = probingServers[probeKey] ?? false;
+  const probeError = useAppStore((s) => s.probeErrors[probeKey]);
   const [toggling, setToggling] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [restartConfirming, setRestartConfirming] = useState(false);
@@ -35,7 +37,7 @@ export function ServerRow({ server, client, runningProcess, copyTargets, onCopy 
     try {
       await toggleServer(client.id, server.name, !server.enabled);
     } catch (e) {
-      setKillError(`Failed to update server: ${e}`);
+      setKillError(`Failed to update server: ${formatError(e)}`);
     } finally {
       setToggling(false);
     }
@@ -47,7 +49,7 @@ export function ServerRow({ server, client, runningProcess, copyTargets, onCopy 
     try {
       await killProcess(runningProcess.pid);
     } catch (e) {
-      setKillError(`Failed to kill process: ${e}`);
+      setKillError(`Failed to kill process: ${formatError(e)}`);
     }
   }
 
@@ -57,7 +59,7 @@ export function ServerRow({ server, client, runningProcess, copyTargets, onCopy 
     try {
       await restartProcess(runningProcess.pid, server.command, server.args, server.env);
     } catch (e) {
-      setKillError(`Failed to restart process: ${e}`);
+      setKillError(`Failed to restart process: ${formatError(e)}`);
     }
   }
 
@@ -101,6 +103,12 @@ export function ServerRow({ server, client, runningProcess, copyTargets, onCopy 
                 {tokenCost.tools.length} tools · ~{formatTokens(tokenCost.totalTokens)} tok
               </span>
             )}
+            {isProbing && (
+              <span className="text-xs text-zinc-600">scanning…</span>
+            )}
+            {probeError && !tokenCost && !isProbing && (
+              <span className="text-xs text-amber-600 cursor-help" title={`Probe failed: ${probeError}`}>⚠</span>
+            )}
           </div>
           <div
             className="text-xs text-zinc-500 truncate font-mono"
@@ -135,14 +143,6 @@ export function ServerRow({ server, client, runningProcess, copyTargets, onCopy 
               ))}
             </select>
           )}
-          <button
-            onClick={() => probeServer(client.id, server.name)}
-            disabled={isProbing}
-            className="px-2 py-1 text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-zinc-200 rounded transition-colors disabled:opacity-50"
-            title="Probe tool schema and estimate token cost"
-          >
-            {isProbing ? "…" : "~tok"}
-          </button>
           {runningProcess && (
             <button
               onClick={() => setRestartConfirming(true)}

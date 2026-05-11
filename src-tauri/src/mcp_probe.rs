@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,17 +26,23 @@ pub fn probe_server(
     args: &[String],
     env: &HashMap<String, String>,
 ) -> Result<ProbeResult, String> {
-    let mut child = Command::new(command)
-        .args(args)
-        .envs(env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut child = spawn_child(command, args, env)
         .map_err(|e| format!("Failed to spawn '{}': {}", command, e))?;
 
     let mut stdin = child.stdin.take().ok_or("Failed to get stdin")?;
     let stdout = child.stdout.take().ok_or("Failed to get stdout")?;
+    let stderr = child.stderr.take().ok_or("Failed to get stderr")?;
+
+    // Drain stderr in a background thread so it doesn't block the server.
+    let stderr_buf: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+    let stderr_buf_clone = Arc::clone(&stderr_buf);
+    std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = BufReader::new(stderr).read_to_string(&mut s);
+        if let Ok(mut buf) = stderr_buf_clone.lock() {
+            *buf = s;
+        }
+    });
 
     let (tx, rx) = mpsc::channel::<Result<ProbeResult, String>>();
 
@@ -47,13 +53,22 @@ pub fn probe_server(
 
     let outcome = rx.recv_timeout(Duration::from_secs(30));
 
-    // Always kill and reap the child process before returning.
     let _ = child.kill();
     let _ = child.wait();
 
+    // Give stderr thread a moment to flush after the process dies.
+    std::thread::sleep(Duration::from_millis(100));
+    let stderr_out = stderr_buf.lock().map(|b| b.trim().to_string()).unwrap_or_default();
+
+    let annotate = |msg: String| -> String {
+        if stderr_out.is_empty() { msg }
+        else { format!("{}\nstderr: {}", msg, stderr_out) }
+    };
+
     match outcome {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err("Probe timed out after 30 seconds".into()),
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(e)) => Err(annotate(e)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(annotate("Probe timed out after 30 seconds".into())),
         Err(mpsc::RecvTimeoutError::Disconnected) => Err("Probe thread disconnected unexpectedly".into()),
     }
 }
@@ -149,4 +164,126 @@ fn parse_tools_response(response: &Value) -> Result<ProbeResult, String> {
     }
 
     Ok(ProbeResult { tools, total_tokens })
+}
+
+/// On Windows, read the user + system PATH from the registry so we have the
+/// same set of directories a freshly-opened terminal would see, regardless of
+/// what the Tauri GUI process happened to inherit.
+#[cfg(target_os = "windows")]
+fn registry_path() -> String {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    // Expand the handful of env-var placeholders that commonly appear in PATH.
+    let expand = |s: String| -> String {
+        let home = dirs::home_dir()
+            .map(|h| h.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let local_app = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        let app_data = std::env::var("APPDATA").unwrap_or_default();
+        s.replace("%USERPROFILE%", &home)
+            .replace("%userprofile%", &home)
+            .replace("%LOCALAPPDATA%", &local_app)
+            .replace("%localappdata%", &local_app)
+            .replace("%APPDATA%", &app_data)
+            .replace("%appdata%", &app_data)
+    };
+
+    let user = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Environment")
+        .and_then(|k| k.get_value::<String, _>("Path"))
+        .map(expand)
+        .unwrap_or_default();
+
+    let system = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment")
+        .and_then(|k| k.get_value::<String, _>("Path"))
+        .map(expand)
+        .unwrap_or_default();
+
+    format!("{};{}", user, system)
+}
+
+/// Build a PATH string that includes every directory a login shell would see.
+/// On Windows we read the authoritative user+system PATH from the registry.
+/// On other platforms we append common tool-installation directories that a
+/// GUI app launched outside a terminal may be missing.
+fn augmented_path(server_path_override: Option<&str>) -> String {
+    let sep = if cfg!(windows) { ";" } else { ":" };
+
+    // On Windows, prefer the registry PATH as the base — it reflects what was
+    // set via System Properties regardless of what this process inherited.
+    #[cfg(target_os = "windows")]
+    let base = {
+        let reg = registry_path();
+        let inherited = server_path_override
+            .map(String::from)
+            .or_else(|| std::env::var("PATH").ok())
+            .unwrap_or_default();
+        // Merge: registry entries first (they are the canonical source), then
+        // any paths that were somehow in the inherited env but not the registry.
+        format!("{};{}", reg, inherited)
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let base = server_path_override
+        .map(String::from)
+        .or_else(|| std::env::var("PATH").ok())
+        .unwrap_or_default();
+
+    let mut extras: Vec<String> = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        extras.push(home.join(".local").join("bin").to_string_lossy().into_owned());
+        extras.push(home.join(".cargo").join("bin").to_string_lossy().into_owned());
+        #[cfg(not(target_os = "windows"))]
+        {
+            extras.push("/usr/local/bin".into());
+            extras.push(home.join(".npm-global").join("bin").to_string_lossy().into_owned());
+        }
+    }
+
+    let mut path = base;
+    for extra in extras {
+        if !path.split(sep).any(|p| p == extra) {
+            path.push_str(sep);
+            path.push_str(&extra);
+        }
+    }
+    path
+}
+
+/// On Windows, .cmd scripts (npx, uvx, etc.) require a shell to resolve.
+/// On Unix, spawn the command directly.
+/// Try spawning the command directly first (.exe binaries like uvx work this way).
+/// Fall back to `cmd /c` if the direct spawn fails with NotFound — that handles
+/// .cmd scripts like npx which require a shell to resolve.
+fn spawn_child(
+    command: &str,
+    args: &[String],
+    env: &HashMap<String, String>,
+) -> std::io::Result<std::process::Child> {
+    let path = augmented_path(env.get("PATH").map(String::as_str));
+
+    let make = |prog: &str, pre: &[&str]| {
+        let mut c = Command::new(prog);
+        c.args(pre).arg(command).args(args)
+            .envs(env)
+            .env("PATH", &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        c
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        match make(command, &[]).spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => make("cmd", &["/c"]).spawn(),
+            other => other,
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        make(command, &[]).spawn()
+    }
 }

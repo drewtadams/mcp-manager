@@ -3,6 +3,7 @@ mod config;
 mod error;
 mod mcp_probe;
 mod process;
+mod util;
 
 pub fn run() {
     tauri::Builder::default()

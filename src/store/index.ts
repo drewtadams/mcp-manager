@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { ClientConfig, LoadState, McpProcess, ProbeResult, SchemaKind } from "../types";
 import { Commands } from "../lib/commands";
+import { formatError } from "../lib/error";
 
 interface AppState {
   processes: McpProcess[];
@@ -24,6 +25,7 @@ interface AppState {
   removeClient: (clientId: string) => Promise<void>;
   tokenCosts: Record<string, ProbeResult>;
   probingServers: Record<string, boolean>;
+  probeErrors: Record<string, string>;
   probeServer: (clientId: string, serverName: string) => Promise<void>;
   copyServer: (sourceClientId: string, serverName: string, targetClientId: string) => Promise<void>;
 }
@@ -37,10 +39,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   configs: [],
   configLoadState: "idle",
   configError: null,
-  activeClient: "",
+  activeClient: "all",
   lastConfigRefresh: null,
   tokenCosts: {},
   probingServers: {},
+  probeErrors: {},
 
   async refreshProcesses() {
     set({ processLoadState: "loading", processError: null });
@@ -48,7 +51,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const processes = await Commands.listProcesses();
       set({ processes, processLoadState: "idle", lastProcessRefresh: Date.now() });
     } catch (e) {
-      set({ processLoadState: "error", processError: String(e) });
+      set({ processLoadState: "error", processError: formatError(e) });
     }
   },
 
@@ -75,10 +78,28 @@ export const useAppStore = create<AppState>((set, get) => ({
         configLoadState: "idle",
         lastConfigRefresh: Date.now(),
         lastProcessRefresh: Date.now(),
-        activeClient: state.activeClient || configs[0]?.client.id || "",
+        activeClient: state.activeClient || "all",
       }));
+
+      // Probe enabled servers sequentially in the background to avoid
+      // spawning many heavy subprocesses at once and freezing the system.
+      const { tokenCosts, probeErrors, probingServers } = get();
+      const toProbe: Array<{ clientId: string; serverName: string }> = [];
+      for (const config of configs) {
+        for (const server of config.servers) {
+          if (!server.enabled) continue;
+          const key = `${config.client.id}:${server.name}`;
+          if (tokenCosts[key] || probeErrors[key] || probingServers[key]) continue;
+          toProbe.push({ clientId: config.client.id, serverName: server.name });
+        }
+      }
+      (async () => {
+        for (const { clientId, serverName } of toProbe) {
+          await get().probeServer(clientId, serverName).catch(() => {});
+        }
+      })();
     } catch (e) {
-      set({ configLoadState: "error", configError: String(e) });
+      set({ configLoadState: "error", configError: formatError(e) });
     }
   },
 
@@ -101,10 +122,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async probeServer(clientId, serverName) {
     const key = `${clientId}:${serverName}`;
-    set((s) => ({ probingServers: { ...s.probingServers, [key]: true } }));
+    set((s) => ({ probingServers: { ...s.probingServers, [key]: true }, probeErrors: { ...s.probeErrors, [key]: "" } }));
     try {
       const result = await Commands.probeServerTools(clientId, serverName);
       set((s) => ({ tokenCosts: { ...s.tokenCosts, [key]: result } }));
+    } catch (e) {
+      set((s) => ({ probeErrors: { ...s.probeErrors, [key]: formatError(e) } }));
     } finally {
       set((s) => ({ probingServers: { ...s.probingServers, [key]: false } }));
     }

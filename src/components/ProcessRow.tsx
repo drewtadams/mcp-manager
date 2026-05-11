@@ -3,6 +3,7 @@ import { useAppStore } from "../store";
 import type { McpProcess } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { formatUptime, formatMemory } from "../lib/format";
+import { formatError } from "../lib/error";
 
 interface Props {
   process: McpProcess;
@@ -22,7 +23,7 @@ export function ProcessRow({ process: proc }: Props) {
     try {
       await killProcess(proc.pid);
     } catch (e) {
-      setKillError(`Failed to kill process: ${e}`);
+      setKillError(`Failed to kill process: ${formatError(e)}`);
     }
   }
 

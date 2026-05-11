@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AddClientDialog } from "./components/AddClientDialog";
+import { AllServersView } from "./components/AllServersView";
 import { ClientTabs } from "./components/ClientTabs";
 import { ProcessList } from "./components/ProcessList";
 import { ServerList } from "./components/ServerList";
@@ -48,7 +49,7 @@ export default function App() {
                 onSelect={setActiveClient}
                 onAddClient={() => setAddClientOpen(true)}
               />
-              <ServerList />
+              {activeClient === "all" ? <AllServersView /> : <ServerList />}
             </>
           )}
         </main>
