@@ -26,8 +26,9 @@ pub fn probe_server(
     args: &[String],
     env: &HashMap<String, String>,
 ) -> Result<ProbeResult, String> {
+    let resolved_path = augmented_path(env.get("PATH").map(String::as_str));
     let mut child = spawn_child(command, args, env)
-        .map_err(|e| format!("Failed to spawn '{}': {}", command, e))?;
+        .map_err(|e| format!("Failed to spawn '{}': {}\nPATH used: {}", command, e, resolved_path))?;
 
     let mut stdin = child.stdin.take().ok_or("Failed to get stdin")?;
     let stdout = child.stdout.take().ok_or("Failed to get stdout")?;

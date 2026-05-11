@@ -2,13 +2,12 @@ import { useEffect, useState } from "react";
 import { AddClientDialog } from "./components/AddClientDialog";
 import { AllServersView } from "./components/AllServersView";
 import { ClientTabs } from "./components/ClientTabs";
+import { LogsView } from "./components/LogsView";
 import { ProcessList } from "./components/ProcessList";
 import { ServerList } from "./components/ServerList";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, type Tab } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { useAppStore } from "./store";
-
-type Tab = "processes" | "servers";
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("servers");
@@ -38,6 +37,8 @@ export default function App() {
         <main className="flex-1 overflow-auto p-4">
           {tab === "processes" ? (
             <ProcessList />
+          ) : tab === "logs" ? (
+            <LogsView />
           ) : (
             <>
               <h1 className="text-lg font-semibold mb-4">

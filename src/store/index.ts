@@ -3,6 +3,15 @@ import type { ClientConfig, LoadState, McpProcess, ProbeResult, SchemaKind } fro
 import { Commands } from "../lib/commands";
 import { formatError } from "../lib/error";
 
+export interface ProbeLog {
+  id: number;
+  clientId: string;
+  serverName: string;
+  timestamp: number;
+  ok: boolean;
+  message: string;
+}
+
 interface AppState {
   processes: McpProcess[];
   processLoadState: LoadState;
@@ -26,6 +35,7 @@ interface AppState {
   tokenCosts: Record<string, ProbeResult>;
   probingServers: Record<string, boolean>;
   probeErrors: Record<string, string>;
+  probeLogs: ProbeLog[];
   probeServer: (clientId: string, serverName: string) => Promise<void>;
   copyServer: (sourceClientId: string, serverName: string, targetClientId: string) => Promise<void>;
 }
@@ -44,6 +54,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   tokenCosts: {},
   probingServers: {},
   probeErrors: {},
+  probeLogs: [],
 
   async refreshProcesses() {
     set({ processLoadState: "loading", processError: null });
@@ -125,9 +136,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ probingServers: { ...s.probingServers, [key]: true }, probeErrors: { ...s.probeErrors, [key]: "" } }));
     try {
       const result = await Commands.probeServerTools(clientId, serverName);
-      set((s) => ({ tokenCosts: { ...s.tokenCosts, [key]: result } }));
+      set((s) => ({
+        tokenCosts: { ...s.tokenCosts, [key]: result },
+        probeLogs: [...s.probeLogs, {
+          id: Date.now(),
+          clientId,
+          serverName,
+          timestamp: Date.now(),
+          ok: true,
+          message: `${result.tools.length} tools, ~${result.totalTokens} tokens`,
+        }],
+      }));
     } catch (e) {
-      set((s) => ({ probeErrors: { ...s.probeErrors, [key]: formatError(e) } }));
+      const message = formatError(e);
+      set((s) => ({
+        probeErrors: { ...s.probeErrors, [key]: message },
+        probeLogs: [...s.probeLogs, {
+          id: Date.now(),
+          clientId,
+          serverName,
+          timestamp: Date.now(),
+          ok: false,
+          message,
+        }],
+      }));
     } finally {
       set((s) => ({ probingServers: { ...s.probingServers, [key]: false } }));
     }

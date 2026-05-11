@@ -1,9 +1,15 @@
-type Tab = "processes" | "servers";
+export type Tab = "processes" | "servers" | "logs";
 
 interface Props {
   activeTab: Tab;
   onTabChange: (tab: Tab) => void;
 }
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: "servers", label: "Servers" },
+  { id: "processes", label: "Processes" },
+  { id: "logs", label: "Logs" },
+];
 
 export function Sidebar({ activeTab, onTabChange }: Props) {
   return (
@@ -11,17 +17,17 @@ export function Sidebar({ activeTab, onTabChange }: Props) {
       <div className="px-3 py-2 text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1">
         MCP Manager
       </div>
-      {(["processes", "servers"] as Tab[]).map((tab) => (
+      {TABS.map(({ id, label }) => (
         <button
-          key={tab}
-          onClick={() => onTabChange(tab)}
+          key={id}
+          onClick={() => onTabChange(id)}
           className={`w-full text-left px-3 py-2 rounded text-sm transition-colors ${
-            activeTab === tab
+            activeTab === id
               ? "bg-zinc-700 text-zinc-100"
               : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
           }`}
         >
-          {tab === "processes" ? "Processes" : "Servers"}
+          {label}
         </button>
       ))}
     </nav>
