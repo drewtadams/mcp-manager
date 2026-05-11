@@ -100,7 +100,7 @@ export function ServerRow({ server, client, runningProcess, copyTargets, onCopy 
             )}
             {tokenCost && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-violet-900/40 text-violet-400 border border-violet-800/50" title={tokenCost.tools.map(t => t.name).join(", ")}>
-                {tokenCost.tools.length} tools · ~{formatTokens(tokenCost.totalTokens)} tok
+                {tokenCost.tools.length} tools · ~{formatTokens(tokenCost.totalTokens)} tokens
               </span>
             )}
             {isProbing && (
