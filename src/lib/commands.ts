@@ -38,4 +38,7 @@ export const Commands = {
   copyServer(sourceClientId: string, serverName: string, targetClientId: string): Promise<void> {
     return invoke<void>("copy_server", { sourceClientId, serverName, targetClientId });
   },
+  syncClientToClient(sourceClientId: string, targetClientId: string): Promise<void> {
+    return invoke<void>("sync_client_to_client", { sourceClientId, targetClientId });
+  },
 };

@@ -20,6 +20,7 @@ pub fn run() {
             commands::remove_client,
             commands::probe_server_tools,
             commands::copy_server,
+            commands::sync_client_to_client,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

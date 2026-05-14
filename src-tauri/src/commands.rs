@@ -89,6 +89,11 @@ pub fn probe_server_tools(
 }
 
 #[tauri::command]
+pub fn sync_client_to_client(source_client_id: String, target_client_id: String) -> Result<(), AppError> {
+    config::sync_client_to_client(&source_client_id, &target_client_id)
+}
+
+#[tauri::command]
 pub fn copy_server(
     source_client_id: String,
     server_name: String,

@@ -45,6 +45,17 @@ pub fn builtin_clients() -> Vec<Client> {
     let home = dirs::home_dir();
     let mut clients = Vec::new();
 
+    // Global ~/.mcp.json
+    if let Some(h) = &home {
+        clients.push(Client {
+            id: "global-mcp".into(),
+            label: "Global".into(),
+            config_path: h.join(".mcp.json").to_string_lossy().into_owned(),
+            schema: SchemaKind::McpServers,
+            is_builtin: true,
+        });
+    }
+
     // Claude Desktop
     #[cfg(target_os = "windows")]
     let claude_desktop_path = std::env::var("APPDATA").ok()
@@ -65,15 +76,12 @@ pub fn builtin_clients() -> Vec<Client> {
         });
     }
 
-    // Claude Code — prefer ~/.mcp.json, fall back to ~/.claude/settings.json
+    // Claude Code
     if let Some(h) = &home {
-        let primary = h.join(".mcp.json");
-        let fallback = h.join(".claude").join("settings.json");
-        let resolved = if primary.exists() { primary } else { fallback };
         clients.push(Client {
             id: "claude-code".into(),
             label: "Claude Code".into(),
-            config_path: resolved.to_string_lossy().into_owned(),
+            config_path: h.join(".claude").join("settings.json").to_string_lossy().into_owned(),
             schema: SchemaKind::McpServers,
             is_builtin: true,
         });
@@ -267,6 +275,53 @@ fn parse_servers_zed(json: &Value) -> Vec<McpServerConfig> {
             enabled: true,
         }
     }).collect()
+}
+
+pub fn sync_client_to_client(source_client_id: &str, target_client_id: &str) -> Result<()> {
+    let source_client = all_clients()
+        .into_iter()
+        .find(|c| c.id == source_client_id)
+        .ok_or_else(|| AppError::ConfigNotFound(format!("client: {}", source_client_id)))?;
+    let source_config = read_client_config(&source_client)?;
+
+    let target_client = all_clients()
+        .into_iter()
+        .find(|c| c.id == target_client_id)
+        .ok_or_else(|| AppError::ConfigNotFound(format!("client: {}", target_client_id)))?;
+    if target_client.schema == SchemaKind::ContextServers {
+        return Err(AppError::ReadOnly(target_client.label.clone()));
+    }
+
+    let target_path = PathBuf::from(&target_client.config_path);
+    let mut json: Value = if target_path.exists() {
+        let content = std::fs::read_to_string(&target_path)?;
+        json5::from_str(&content)
+            .map_err(|e| AppError::Json(format!("Parse error in {}: {}", target_client.config_path, e)))?
+    } else {
+        serde_json::json!({})
+    };
+
+    if json.get("mcpServers").is_none() {
+        json["mcpServers"] = serde_json::json!({});
+    }
+
+    for server in &source_config.servers {
+        let mut server_obj = serde_json::json!({
+            "command": server.command,
+            "args": server.args,
+            "env": server.env,
+        });
+        if !server.enabled {
+            server_obj["disabled"] = Value::Bool(true);
+        }
+        json["mcpServers"][&server.name] = server_obj;
+    }
+
+    if let Some(parent) = target_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&target_path, serde_json::to_string_pretty(&json)?)?;
+    Ok(())
 }
 
 pub fn copy_server(
